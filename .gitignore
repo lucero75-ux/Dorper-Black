@@ -1,0 +1,10 @@
+.DS_Store
+analytics_usage.csv
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.env
+venv/
+.envrc
+.python-version

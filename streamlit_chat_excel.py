@@ -1,10 +1,11 @@
 import os
 import re
 from pathlib import Path
+from datetime import datetime
 
 import pandas as pd
 import streamlit as st
-
+import plotly.express as px
 try:
     import openai
     OPENAI_AVAILABLE = True
@@ -13,47 +14,48 @@ except ImportError:
 
 ROOT_DIR = Path(__file__).resolve().parent
 CSV_FILE = Path(os.getenv("CSV_FILE_PATH")) if os.getenv("CSV_FILE_PATH") else ROOT_DIR / "excel_output" / "MARTIN_30_Jun_2026_dataframe.csv"
+ANALYTICS_FILE = ROOT_DIR / "analytics_usage.csv"
 
 METRIC_GLOSSARY = {
-    "EQ": "Ewe Quality index: un índice de genética de ovejas que combina características maternales y de producción de corderos. Un valor más alto significa mejor rendimiento general para madres y su progenie.",
-    "EQ Acc": "Precisión del índice de calidad de ovejas. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "LEQ": "Lambing Ease (maternal): indica la facilidad de parto de las ovejas. Valores más altos suelen asociarse con menos complicaciones en el parto.",
-    "LEQ Acc": "Precisión del índice de facilidad de parto. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "TCP": "Terminal Carcass Production: índice de carcasas para animales de terminal, incluyendo peso y calidad de carne.",
-    "TCP Acc": "Precisión del índice de producción de carcasas terminales. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "MCP": "Maternal Carcass Production: índice que considera la producción de carcasas para madres y su potencial progenie.",
-    "MCP Acc": "Precisión del índice de producción de carcasas maternas. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "BWT": "Birth Weight: peso al nacer. Se usa para evaluar el tamaño de los corderos al nacer.",
+    "EQ": "Eating Quality index: EQ estima la diferencia genética entre animales en relación con un sistema de producción que equilibra grandes mejoras en la calidad de la carne con modestos aumentos en el rendimiento de la carne magra.",
+    "EQ Acc": "Precisión del índice EQ.",
+    "LEQ": "Lambing Eating Quality index: LEQ estima la diferencia genética entre animales en un sistema de producción que equilibra grandes mejoras en la calidad de la carne con modestos aumentos en el rendimiento de carne magra, e incluye énfasis en el recuento de huevos de parásitos intestinales.",
+    "LEQ Acc": "Precisión del índice LEQ.",
+    "TCP": "Terminal Carcass Production: TCP estima la diferencia genética entre animales en comparación con un sistema de producción que equilibra un mayor rendimiento de carne magra con mejoras modestas en la calidad de consumo.",
+    "TCP Acc": "Precisión del índice TCP.",
+    "MCP": "Maternal Carcass Production index: MCP estima que la diferencia genética entre los animales frente a un sistema de producción que equilibra el mantenimiento del tamaño adulto con mejoras significativas en el crecimiento temprano y la reproducción, y la lana no es importante.",
+    "MCP Acc": "Precisión del índice MCP.",
+    "BWT": "Birth Weight: peso al nacer, se expresa en kilogramos (kg).",
     "BWT Acc": "Precisión del peso al nacer. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "PWT": "Post-weaning Weight: peso post-destete. Indica crecimiento después del destete.",
+    "PWT": "Post-weaning Weight: peso post-destete, se expresa en kilogramos (kg).",
     "PWT Acc": "Precisión del peso post-destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "WWT": "Weaning Weight: peso al destete. Un valor más alto indica mejor crecimiento temprano.",
+    "WWT": "Weaning Weight: peso al destete, se expresa en kilogramos (kg).",
     "WWT Acc": "Precisión del peso al destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "PEMD": "Post-weaning Eye Muscle Depth: profundidad ojo de bife medida después del destete. Más alto indica mayor desarrollo muscular.",
+    "PEMD": "Post-weaning Eye Muscle Depth: profundidad ojo de bife medida después del destete. Más alto indica mayor desarrollo muscular, se expresa en milímetros (mm).",
     "PEMD Acc": "Precisión de la profundidad ojo de bife post-destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "PFAT": "Post-weaning Fat Depth: grosor de grasa dorsal después del destete. Se usa para evaluar la composición de la canal.",
+    "PFAT": "Post-weaning Fat Depth: grosor de grasa dorsal después del destete. Se usa para evaluar la composición de la canal, se expresa en milímetros (mm).",
     "PFAT Acc": "Precisión del grosor de grasa dorsal post-destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "IMF": "Intramuscular Fat: nivel de grasa intramuscular, relacionado con la calidad de la carne y la terneza.",
+    "IMF": "Intramuscular Fat: nivel de grasa intramuscular, relacionado con la calidad de la carne y la terneza, se expresa en porcentaje (%).",
     "IMF Acc": "Precisión del contenido de grasa intramuscular. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "SHEARF5": "Shear Force 5: medición de la fuerza de corte de la carne a 5 días. Valores más bajos indican carne más tierna.",
+    "SHEARF5":"Shear Force 5: medición de la fuerza de corte de la carne a 5 días. Valores más bajos indican carne más tierna, se expresa en newtons-metros (mN).",
     "SHEARF5 Acc": "Precisión de la fuerza de corte a 5 días. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "YSC": "Yearling Scrotal Circumference: circunferencia escrotal al año. Indica fertilidad potencial en machos.",
+    "YSC": "Yearling Scrotal Circumference: circunferencia escrotal al año. Indica fertilidad potencial en machos, se expresa en centímetros (cm).",
     "YSC Acc": "Precisión de la circunferencia escrotal al año. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "PSC": "Post-weaning Scrotal Circumference: circunferencia escrotal post-destete. Relacionada con desarrollo reproductivo.",
+    "PSC": "Post-weaning Scrotal Circumference: circunferencia escrotal post-destete. Relacionada con desarrollo reproductivo, se expresa en centímetros (cm).",
     "PSC Acc": "Precisión de la circunferencia escrotal post-destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "YWEC": "Yearling Weight Equivalent Carcase: valor equivalente de peso de canal al año.",
-    "YWEC Acc": "Precisión del valor equivalente de peso de canal al año. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "PWEC": "Post-weaning Weight Equivalent Carcase: valor equivalente de peso de canal post-destete.",
-    "PWEC Acc": "Precisión del valor equivalente de peso de canal post-destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "WWEC": "Weaning Weight Equivalent Carcase: valor equivalente de peso de canal al destete.",
-    "WWEC Acc": "Precisión del valor equivalente de peso de canal al destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "YWT": "Yearling Weight: peso al año. Refleja crecimiento a largo plazo.",
+    "YWEC": "Yearling worm egg count: El recuento de huevos de parásitos en animales jóvenes describe la diferencia genética entre animales en cuanto al recuento de huevos de parásitos medido a la edad de un año. El YWEC se expresa como un porcentaje (%).",
+    "YWEC Acc": "Precisión del valor del rasgo.",
+    "PWEC": "Post weaning worm egg count: El recuento de huevos de parásitos después del destete, se expresa como un porcentaje (%).",
+    "PWEC Acc": "Precisión del valor del rasgo.",
+    "WWEC": "Weaning worm egg count: El recuento de huevos de parásitos al destete (WWEC, por sus siglas en inglés) describe la diferencia genética entre animales en cuanto al recuento de huevos de parásitos medido a la edad del destete. El WWEC se expresa como un porcentaje (%).",
+    "WWEC Acc": "Precisión del valor del rasgo.",
+    "YWT": "Yearling Weight: peso al año. Refleja crecimiento a largo plazo, se expresa en kilogramos (kg).",
     "YWT Acc": "Precisión del peso al año. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "WEMD": "Weaning Eye Muscle Depth: profundidad muscular al destete. Indica desarrollo muscular temprano.",
+    "WEMD": "Weaning Eye Muscle Depth: profundidad ojo de bife al destete. Indica desarrollo muscular temprano, se expresa en milímetros (mm).",
     "WEMD Acc": "Precisión de la profundidad muscular al destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "WFAT": "Weaning Fat Depth: grosor de grasa al destete. Refleja la cantidad de grasa temprana.",
-    "WFAT Acc": "Precisión del grosor de grasa al destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
-    "LMY": "Lean Meat Yield: rendimiento de carne magra. Valores más altos significan mayor proporción de carne magra.",
+    "WFAT": "Weaning Fat Depth: espesor de grasa al destete. Refleja la cantidad de grasa temprana, se expresa en milímetros (mm).",
+    "WFAT Acc": "Precisión del espesor de grasa al destete. Valores más altos indican mayor confianza en la estimación del rasgo.",
+    "LMY": "Lean Meat Yield: rendimiento de carne magra. Valores más altos significan mayor proporción de carne magra, se expresa en porcentaje (%).",
     "LMY Acc": "Precisión del rendimiento de carne magra. Valores más altos indican mayor confianza en la estimación del rasgo.",
 }
 
@@ -313,7 +315,75 @@ def explain_metric(metric: str) -> str:
     simplified = metric.upper().replace("_ACC", "").strip()
     if simplified in METRIC_GLOSSARY:
         return METRIC_GLOSSARY[simplified]
-    return "No tengo una explicación específica para esa métrica, pero puedo buscarla si tienes otra duda." 
+    return "No tengo una explicación específica para esa métrica, pero puedo buscarla si tienes otra duda."
+
+
+def log_event(event_type: str, event_data: dict) -> None:
+    """Registra eventos de uso en el archivo de analítica."""
+    try:
+        event_data["timestamp"] = datetime.now().isoformat()
+        event_data["event_type"] = event_type
+        
+        # Leer eventos existentes o crear nuevo archivo
+        if ANALYTICS_FILE.exists():
+            df_events = pd.read_csv(ANALYTICS_FILE)
+            df_events = pd.concat([df_events, pd.DataFrame([event_data])], ignore_index=True)
+        else:
+            df_events = pd.DataFrame([event_data])
+        
+        df_events.to_csv(ANALYTICS_FILE, index=False)
+    except Exception as e:
+        st.warning(f"Error registrando evento: {e}")
+
+
+def get_analytics_summary() -> dict:
+    """Obtiene un resumen de analítica de uso."""
+    if not ANALYTICS_FILE.exists():
+        return {
+            "total_queries": 0,
+            "top_metrics": [],
+            "visualization_usage": {},
+            "popular_questions": []
+        }
+    
+    try:
+        df_analytics = pd.read_csv(ANALYTICS_FILE)
+        
+        # Total de consultas
+        total_queries = len(df_analytics[df_analytics["event_type"] == "query"])
+        
+        # Métricas más consultadas
+        metric_events = df_analytics[df_analytics["event_type"] == "metric_view"]
+        if not metric_events.empty:
+            top_metrics = metric_events["metric"].value_counts().head(5).to_dict()
+        else:
+            top_metrics = {}
+        
+        # Visualizaciones más usadas
+        viz_events = df_analytics[df_analytics["event_type"] == "visualization"]
+        if not viz_events.empty:
+            viz_usage = viz_events["chart_type"].value_counts().to_dict()
+        else:
+            viz_usage = {}
+        
+        # Preguntas populares (palabras clave)
+        query_events = df_analytics[df_analytics["event_type"] == "query"]
+        popular_questions = query_events["query"].value_counts().head(5).to_dict() if not query_events.empty else {}
+        
+        return {
+            "total_queries": total_queries,
+            "top_metrics": top_metrics,
+            "visualization_usage": viz_usage,
+            "popular_questions": popular_questions
+        }
+    except Exception as e:
+        st.warning(f"Error leyendo analítica: {e}")
+        return {
+            "total_queries": 0,
+            "top_metrics": [],
+            "visualization_usage": {},
+            "popular_questions": []
+        }
 
 
 def get_response(df: pd.DataFrame, query: str) -> str:
@@ -347,7 +417,27 @@ def format_chat_history(history: list[tuple[str, str]]) -> None:
 
 
 def main() -> None:
-    st.title("Chat IA para Productores")
+    # Encabezado con logo y título
+    col1, col2, col3 = st.columns([1, 3, 1])
+    
+    with col1:
+        st.markdown("""
+        <div style='text-align: center; font-size: 40px;'>
+        🐑
+        </div>
+        """, unsafe_allow_html=True)
+    
+    with col2:
+        st.markdown("""
+        # Chat IA para Productores
+        **Datos de [Sheep Genetics Australia](https://www.sheepgenetics.org.au)** 🇦🇺
+        """)
+    
+    with col3:
+        st.image("Logo.PNG", width='stretch')
+    
+    st.markdown("---")
+    
     st.write(
         "Interfaz web para consultar datos de animales y métricas. Selecciona columnas, pide TOP 5/10, "
         "o pregunta qué animal tiene el mejor índice en una métrica específica."
@@ -375,6 +465,8 @@ def main() -> None:
         index=numeric_columns.index("EQ") if "EQ" in numeric_columns else 0,
         help=METRIC_GLOSSARY.get(numeric_columns[numeric_columns.index("EQ") if "EQ" in numeric_columns else 0], "Selecciona una métrica para ver su definición cuando pases el mouse por el icono de ayuda.")
     )
+    # Log metric selection
+    log_event("metric_view", {"metric": selected_metric})
     top_k = st.sidebar.radio("Número de animales TOP", [5, 10], index=0)
 
     selected_metric_help = METRIC_GLOSSARY.get(selected_metric, "No hay definición disponible para esta métrica.")
@@ -393,6 +485,33 @@ def main() -> None:
 
     st.sidebar.markdown("---")
     st.sidebar.markdown("`OPENAI_API_KEY` activado: " + ("sí" if os.getenv("OPENAI_API_KEY") or os.getenv("OPEN_AI_KEY") else "no"))
+
+    # Estadísticas de uso
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### 📊 Estadísticas de Uso")
+    analytics = get_analytics_summary()
+    st.sidebar.metric("Total de consultas", analytics["total_queries"])
+    
+    if analytics["top_metrics"]:
+        st.sidebar.markdown("**Métricas más consultadas:**")
+        for metric, count in list(analytics["top_metrics"].items())[:3]:
+            st.sidebar.write(f"• {metric}: {count}")
+    
+    if analytics["visualization_usage"]:
+        st.sidebar.markdown("**Visualizaciones más usadas:**")
+        for viz, count in analytics["visualization_usage"].items():
+            st.sidebar.write(f"• {viz}: {count}")
+    
+    # Descargar datos de analítica
+    if ANALYTICS_FILE.exists():
+        df_analytics = pd.read_csv(ANALYTICS_FILE)
+        csv_analytics = df_analytics.to_csv(index=False).encode("utf-8")
+        st.sidebar.download_button(
+            "📥 Descargar analítica de uso",
+            data=csv_analytics,
+            file_name="analytics_usage.csv",
+            mime="text/csv"
+        )
 
     st.subheader("Vista de datos")
     # Allow the user to choose how many rows to display (default 15)
@@ -427,18 +546,133 @@ def main() -> None:
     # Visualizaciones
     st.markdown("---")
     st.subheader("Visualizaciones")
-    plot_metric = st.selectbox("Métrica para graficar", options=numeric_columns, index=numeric_columns.index(selected_metric) if selected_metric in numeric_columns else 0)
-    st.write("Histograma de", plot_metric)
-    try:
-        import altair as alt
-        chart = alt.Chart(filtered).mark_bar().encode(
-            alt.X(plot_metric, bin=True),
-            y='count()'
-        ).interactive()
-        st.altair_chart(chart, use_container_width=True)
-    except Exception:
-        # fallback to pandas plotting
-        st.write(filtered[plot_metric].hist(bins=30))
+    
+    # Seleccionar tipo de gráfico
+    chart_type = st.selectbox(
+        "Tipo de gráfico",
+        ["Histograma", "Gráfico Radar", "Scatter Plot"],
+        help="Elige qué tipo de visualización deseas"
+    )
+    # Log visualization selection
+    log_event("visualization", {"chart_type": chart_type})
+    
+    if chart_type == "Histograma":
+        plot_metric = st.selectbox("Métrica para graficar", options=numeric_columns, index=numeric_columns.index(selected_metric) if selected_metric in numeric_columns else 0)
+        st.write("Histograma de", plot_metric)
+        try:
+            import altair as alt
+            chart = alt.Chart(filtered).mark_bar().encode(
+                alt.X(plot_metric, bin=True),
+                y='count()'
+            ).interactive()
+            st.altair_chart(chart, use_container_width=True)
+        except Exception:
+            # fallback to pandas plotting
+            st.write(filtered[plot_metric].hist(bins=30))
+    
+    elif chart_type == "Gráfico Radar":
+        st.write("**Gráfico Radar** - Compara múltiples métricas para uno o varios animales")
+        
+        # Seleccionar animales para el radar
+        animal_names = filtered["Name"].unique().tolist()
+        selected_animals = st.multiselect(
+            "Selecciona animales para comparar",
+            options=animal_names,
+            default=animal_names[:3] if len(animal_names) > 0 else [],
+            max_selections=5,
+            help="Máximo 5 animales para mejor visualización"
+        )
+        
+        if selected_animals:
+            # Log radar animals selection
+            log_event("radar_animals", {"animals_count": len(selected_animals)})
+            
+            # Seleccionar métricas numéricas para el radar
+            radar_metrics = st.multiselect(
+                "Selecciona métricas para el radar",
+                options=numeric_columns,
+                default=numeric_columns[:5] if len(numeric_columns) >= 5 else numeric_columns,
+                help="Elige entre 3 y 8 métricas para mejor visualización"
+            )
+            
+            if radar_metrics:
+                # Preparar datos para el radar
+                radar_df = filtered[filtered["Name"].isin(selected_animals)][["Name"] + radar_metrics].copy()
+                
+                # Normalizar datos al rango 0-100 para mejor visualización en el radar
+                radar_df_normalized = radar_df.copy()
+                for metric in radar_metrics:
+                    min_val = filtered[metric].min()
+                    max_val = filtered[metric].max()
+                    if max_val > min_val:
+                        radar_df_normalized[metric] = ((radar_df[metric] - min_val) / (max_val - min_val)) * 100
+                    else:
+                        radar_df_normalized[metric] = 50
+                
+                # Transformar para formato de plotly
+                radar_data = []
+                for animal in selected_animals:
+                    animal_data = radar_df_normalized[radar_df_normalized["Name"] == animal].iloc[0]
+                    for metric in radar_metrics:
+                        radar_data.append({
+                            "Animal": animal,
+                            "Métrica": metric,
+                            "Valor": animal_data[metric]
+                        })
+                
+                radar_plot_df = pd.DataFrame(radar_data)
+                
+                # Crear gráfico radar con plotly
+                fig = px.line_polar(
+                    radar_plot_df,
+                    r="Valor",
+                    theta="Métrica",
+                    color="Animal",
+                    line_close=True,
+                    title="Comparativa de Métricas (valores normalizados 0-100)",
+                    markers=True
+                )
+                fig.update_layout(
+                    polar=dict(
+                        radialaxis=dict(
+                            visible=True,
+                            range=[0, 100],
+                            tickfont=dict(size=10),
+                        ),
+                    ),
+                    font=dict(size=10),
+                    height=600
+                )
+                st.plotly_chart(fig, use_container_width=True)
+                
+                # Mostrar tabla con valores originales para referencia
+                st.write("**Valores originales:**")
+                st.dataframe(radar_df[["Name"] + radar_metrics])
+            else:
+                st.warning("Selecciona al menos una métrica para el radar")
+        else:
+            st.warning("Selecciona al menos un animal para el radar")
+    
+    elif chart_type == "Scatter Plot":
+        col1, col2 = st.columns(2)
+        with col1:
+            x_metric = st.selectbox("Métrica X", options=numeric_columns, index=0)
+        with col2:
+            y_metric = st.selectbox("Métrica Y", options=numeric_columns, index=min(1, len(numeric_columns)-1))
+        
+        st.write(f"Scatter Plot: {x_metric} vs {y_metric}")
+        try:
+            import altair as alt
+            chart = alt.Chart(filtered).mark_circle(size=60).encode(
+                x=x_metric,
+                y=y_metric,
+                tooltip=["Name", x_metric, y_metric]
+            ).interactive()
+            st.altair_chart(chart, use_container_width=True)
+        except Exception:
+            fig = px.scatter(filtered, x=x_metric, y=y_metric, hover_name="Name", hover_data=[x_metric, y_metric])
+            st.plotly_chart(fig, use_container_width=True)
+
 
     st.subheader("Chat interactivo con IA")
     if "history" not in st.session_state:
@@ -451,6 +685,8 @@ def main() -> None:
         response = get_response(df, query)
         st.session_state.history.append(("user", query))
         st.session_state.history.append(("assistant", response))
+        # Log query
+        log_event("query", {"query": query, "response_length": len(response)})
         st.session_state.query = ""
 
     format_chat_history(st.session_state.history)
